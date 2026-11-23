@@ -22,10 +22,12 @@ AI が毎日 20 銘柄に 10 営業日先の方向確率を出し、機械が建
 ## 使い方
 
 ```
-.venv\Scripts\python.exe scripts\check_sources.py      # 全データソースの疎通
-.venv\Scripts\python.exe scripts\run_daily.py          # 本番の日次実行(予測あり)
-.venv\Scripts\python.exe scripts\run_daily.py --no-llm # パックと採点だけ
-.venv\Scripts\python.exe -m pytest                     # テスト(ネットワーク・MT5 不要)
+.venv\Scripts\python.exe scripts\check_sources.py             # 全データソースの疎通
+.venv\Scripts\python.exe scripts\run_daily.py                 # 日次実行(予測 → 採点 → 発注)。タスクスケジューラ "GP-MATE2 daily" 07:05 JST
+.venv\Scripts\python.exe scripts\run_daily.py --dry-run       # 発注は order_check まで
+.venv\Scripts\python.exe scripts\run_daily.py --stage forecast # 発注なし
+.venv\Scripts\python.exe scripts\run_daily.py --stage execute  # 最新パックと予測で執行だけ
+.venv\Scripts\python.exe -m pytest                            # テスト(ネットワーク・MT5 不要)
 ```
 
 ## 銘柄と塊
