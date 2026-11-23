@@ -169,7 +169,7 @@ class Engine:
                 "volume": result.get("volume") or volume,
                 "entry_bar": pack["as_of_bar"],
                 "entry_utc": now.isoformat(),
-                "entry_price": result.get("price") or entry_ref,
+                "entry_price": round(float(result.get("price") or entry_ref), int(info.digits)),
                 "sl": round(sl, int(info.digits)),
                 "atr": cand.atr,
                 "stop_atr": self.limits.stop_atr,
@@ -183,7 +183,7 @@ class Engine:
                 "status": "open",
             })
             opened += 1
-            self._say(f"opened {label} fill={result.get('price')}")
+            self._say(f"opened {label} fill={float(result.get('price') or entry_ref):.{int(info.digits)}f}")
         return opened
 
     @staticmethod
