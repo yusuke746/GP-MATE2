@@ -85,7 +85,8 @@ def run_forecasts(pack: dict[str, Any], llm: LLM, out_path: Path, now: datetime 
                     "hold_short_atr": inst["costs"].get("hold_short_atr"),
                     **{k: row[k] for k in ("p_up_10d", "confidence", "drivers", "invalidation", "inputs_used", "regime")},
                     "model": result.model,
-                    "usage": result.usage,
+                    "usage_cluster_call": result.usage,  # shared by every symbol of this cluster call
+                    "tokens_per_symbol": round(result.usage.get("total_tokens", 0) / max(1, len(rows))),
                     "ok": True,
                     "resolved": False,
                 }
