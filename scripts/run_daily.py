@@ -1,10 +1,14 @@
-"""Daily entry point: data pack -> cluster forecasts -> resolve -> scorecard.
+"""Daily entry point: data pack -> cluster forecasts -> resolve/scorecard -> execution.
 
 Run once after the D1 rollover (XM server midnight = about 07:05 JST).
-No orders are placed. Safe to rerun: forecasts are deduplicated per bar.
+Safe to rerun: forecasts are deduplicated per bar, and the engine never opens
+a second position in a symbol it already holds.
 
-    python scripts/run_daily.py            # full run
-    python scripts/run_daily.py --no-llm   # pack + scoring only
+    python scripts/run_daily.py                    # full run (orders on the account in .env)
+    python scripts/run_daily.py --dry-run          # everything, but orders stop at order_check
+    python scripts/run_daily.py --stage forecast   # pack + forecasts + scorecard, no execution
+    python scripts/run_daily.py --stage execute    # execution only, on the latest pack/forecasts
+    python scripts/run_daily.py --no-llm           # pack + scoring only
     python scripts/run_daily.py --pack logs/packs/2026-11-23.json --no-pack
 """
 
@@ -22,6 +26,8 @@ sys.path.insert(0, str(ROOT))
 from gpmate2.config import SETTINGS  # noqa: E402
 from gpmate2.data.mt5 import MT5Session  # noqa: E402
 from gpmate2.data.pack import build_pack, load_pack, save_pack  # noqa: E402
+from gpmate2.exec.engine import Engine  # noqa: E402
+from gpmate2.exec.rules import load_limits  # noqa: E402
 from gpmate2.forecast.llm import LLM  # noqa: E402
 from gpmate2.forecast.runner import read_jsonl, run_forecasts, write_jsonl  # noqa: E402
 from gpmate2.scoring.resolve import resolve_rows  # noqa: E402
@@ -39,10 +45,17 @@ def setup_logging(log_dir: Path) -> None:
     )
 
 
+def latest_pack(log_dir: Path) -> Path | None:
+    packs = sorted((log_dir / "packs").glob("*.json"))
+    return packs[-1] if packs else None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--stage", choices=("all", "forecast", "execute"), default="all")
+    parser.add_argument("--dry-run", action="store_true", help="execution runs order_check only; nothing is sent")
     parser.add_argument("--no-llm", action="store_true", help="build the pack and score, skip the forecasts")
-    parser.add_argument("--no-pack", action="store_true", help="reuse --pack instead of fetching data")
+    parser.add_argument("--no-pack", action="store_true", help="reuse --pack (or the latest pack) instead of fetching data")
     parser.add_argument("--pack", type=Path, help="pack JSON to reuse with --no-pack")
     parser.add_argument("--no-resolve", action="store_true", help="skip labelling and scoring")
     args = parser.parse_args()
@@ -51,13 +64,15 @@ def main() -> int:
     setup_logging(settings.log_dir)
     forecasts_path = settings.log_dir / "forecasts.jsonl"
     now = datetime.now(UTC)
-    LOGGER.info("run_daily start model=%s", settings.model_forecast)
+    LOGGER.info("run_daily start stage=%s dry_run=%s model=%s", args.stage, args.dry_run, settings.model_forecast)
 
     with MT5Session(settings) as session:
-        if args.no_pack:
-            if not args.pack:
-                parser.error("--no-pack needs --pack")
-            pack = load_pack(args.pack)
+        if args.no_pack or args.stage == "execute":
+            path = args.pack or latest_pack(settings.log_dir)
+            if not path:
+                parser.error("no pack available; run the forecast stage first")
+            pack = load_pack(path)
+            LOGGER.info("pack loaded %s as_of_bar=%s", path, pack.get("as_of_bar"))
         else:
             pack = build_pack(session, settings, now)
             path = save_pack(pack, settings.log_dir)
@@ -65,7 +80,7 @@ def main() -> int:
             for warning in pack["warnings"]:
                 LOGGER.warning("pack: %s", warning)
 
-        if not args.no_llm:
+        if args.stage != "execute" and not args.no_llm:
             if not pack.get("as_of_bar") or not pack["instruments"]:
                 LOGGER.error("pack is empty; no forecasts")
                 return 2
@@ -73,16 +88,21 @@ def main() -> int:
             summary = run_forecasts(pack, llm, forecasts_path, now)
             LOGGER.info("forecasts %s", summary)
 
-        if not args.no_resolve:
-            rows = read_jsonl(forecasts_path)
+        rows = read_jsonl(forecasts_path)
+        if args.stage != "execute" and not args.no_resolve:
             resolved = resolve_rows(rows, lambda symbol, start: session.closes_since(symbol, start), now)
             if resolved:
                 write_jsonl(forecasts_path, rows)
             LOGGER.info("resolved %d forecasts", resolved)
-            card = scorecard(rows)
-            report = format_report(card)
+            report = format_report(scorecard(rows))
             (settings.log_dir / "score_report.md").write_text(report, encoding="utf-8")
             print(report)
+
+        if args.stage != "forecast":
+            engine = Engine(settings.log_dir, load_limits(), dry_run=args.dry_run)
+            summary = engine.run(pack, rows, lambda symbol, start: session.closes_since(symbol, start), now)
+            engine.write_report(now)
+            LOGGER.info("execution %s", summary)
     LOGGER.info("run_daily end")
     return 0
 

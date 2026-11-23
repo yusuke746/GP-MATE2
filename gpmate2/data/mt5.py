@@ -72,6 +72,11 @@ class MT5Session:
         for attempt in range(4):
             rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_D1, 0, count + 1)
             if rates is None or len(rates) == 0:
+                # "Terminal: Call failed" on the first request after selection (OILCash# 2026-11-24)
+                if attempt < 3:
+                    LOGGER.info("%s no bars yet (%s); retrying", symbol, mt5.last_error())
+                    time.sleep(2.0)
+                    continue
                 raise RuntimeError(f"no D1 bars for {symbol}: {mt5.last_error()}")
             frame = pd.DataFrame(rates)
             tick = mt5.symbol_info_tick(symbol)

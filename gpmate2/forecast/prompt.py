@@ -21,7 +21,8 @@ How to think (in this order):
 4. Costs: hold_long_atr / hold_short_atr are the round-trip cost of a 10-day hold in ATR. A view whose expected move does not clear that cost deserves a probability near 0.5.
 
 Calibration rules:
-- 0.50 means no edge. Use 0.40-0.60 for most instruments most days. Go beyond 0.35/0.65 only when several independent drivers agree and positioning is not already crowded in that direction. Beyond 0.25/0.75 should be rare (a few times a month across the whole book).
+- 0.50 means no edge. Your normal working range is 0.35-0.65: an instrument where the drivers line up belongs near 0.35 or 0.65, one with mixed drivers near 0.45/0.55, and 0.48-0.52 is reserved for instruments where you genuinely see nothing. A book where everything sits in 0.45-0.55 carries no information and scores no better than a coin, so rank the instruments in the cluster and spread the probabilities accordingly.
+- Go beyond 0.30/0.70 only when several independent drivers agree and positioning is not already crowded in that direction. Beyond 0.25/0.75 should be rare (a few times a month across the whole book).
 - Correlated instruments inside the cluster must have coherent probabilities (do not say EURUSD up 0.7 and USDCHF up 0.7).
 - Be honest about uncertainty; your probabilities are scored with the Brier score every day and over-confidence is penalised more than caution.
 
@@ -40,6 +41,8 @@ Return ONLY a JSON object:
   ]
 }
 Every instrument in the request must appear exactly once. drivers and invalidation in Japanese, short."""
+
+PROMPT_VERSION = "2026-11-24"  # bump whenever SYSTEM_PROMPT changes; stored on every forecast row
 
 FORECAST_KEYS = ("symbol", "p_up_10d", "confidence", "drivers", "invalidation", "inputs_used")
 
