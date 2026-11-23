@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from gpmate2.exec.ledger import close_row
-from gpmate2.exec.rules import Limits, apply_quotas, direction, exit_reason, position_volume, select_candidates
+from gpmate2.exec.rules import Limits, cap_violation, direction, exit_reason, house_money, position_volume, select_candidates
 
 NOW = datetime(2026, 11, 24, 0, 0, tzinfo=UTC)
 
@@ -59,25 +59,36 @@ def test_select_guardrails(fake_pack):
     assert not cands and "edge" in dict(rejected)["EURUSD#"]
 
 
-def test_quotas_per_cluster_and_total(fake_pack):
-    probs = {s: 0.70 for s in ("EURUSD#", "GBPUSD#", "AUDUSD#", "NZDUSD#", "USDCAD#", "USDCHF#")}
-    cands, _ = select_candidates(_rows(fake_pack, **probs), fake_pack, set(), NOW, Limits())
-    accepted, rejected = apply_quotas(cands, {}, Limits())
-    assert len(accepted) == 4  # 2% cluster cap / 0.5% each
-    assert len(rejected) == 2 and all("cluster dollar cap" in r for _, r in rejected)
-    # already 7.5% open in other clusters leaves room for one more
-    accepted, rejected = apply_quotas(cands, {"precious": 0.02, "oil": 0.02, "us_equity": 0.02, "yen": 0.015}, Limits())
-    assert len(accepted) == 1 and "total risk cap" in rejected[0][1]
+def test_caps_with_house_money():
+    limits = Limits()
+    # 2% each: the dollar cluster takes two, the third breaks the 4% cluster cap
+    assert cap_violation("dollar", 0.02, {}, 0.0, limits) is None
+    assert cap_violation("dollar", 0.02, {"dollar": 0.02}, 0.0, limits) is None
+    assert "cluster dollar cap" in cap_violation("dollar", 0.02, {"dollar": 0.04}, 0.0, limits)
+    # total cap 10%
+    assert "total risk cap" in cap_violation("yen", 0.02, {"dollar": 0.04, "oil": 0.03, "precious": 0.02}, 0.0, limits)
+    # house money raises both caps
+    assert cap_violation("dollar", 0.02, {"dollar": 0.04}, 0.02, limits) is None
+    assert cap_violation("yen", 0.02, {"dollar": 0.04, "oil": 0.03, "precious": 0.02}, 0.01, limits) is None
+    assert house_money(550_000, 534_923, limits) == 0.5 * (550_000 - 534_923)
+    assert house_money(500_000, 534_923, limits) == 0.0
 
 
-def test_position_volume_rounding_and_min_lot():
-    volume, note = position_volume(2675, 300_000, 0.01, 0.01, 100, 1.5)  # 1 lot risks 300k -> 0.0089 -> 0 steps -> min lot 3000 = 1.12x
-    assert volume == 0.01 and "1.12x" in note
-    volume, _ = position_volume(2675, 900_000, 0.01, 0.01, 100, 1.5)  # min lot would risk 9000 = 3.4x
-    assert volume is None
-    volume, note = position_volume(26_750, 300_000, 0.01, 0.01, 100, 1.5)
-    assert volume == 0.08 and note == ""
-    volume, _ = position_volume(1_000_000, 10, 0.01, 0.01, 50, 1.5)
+def test_position_volume_target_and_min_lot_ceiling():
+    equity = 534_923
+    target, ceiling = 0.02 * equity, 0.04 * equity  # 10,698 / 21,397
+    # FX: 1 lot risks 300k -> 0.03 lots (rounded down) risks 9,000
+    volume, risk, note = position_volume(target, 300_000, 0.01, 0.01, 100, ceiling)
+    assert volume == 0.03 and risk == 9_000 and note == ""
+    # UK100: min lot 0.1 risks 11,645 > target but under the ceiling -> accepted at min lot
+    volume, risk, note = position_volume(target, 116_450, 0.1, 0.1, 100, ceiling)
+    assert volume == 0.1 and round(risk) == 11_645 and "min lot" in note
+    # GER40: min lot risks 28,422 > ceiling -> refused; with 8,000 of house money it passes
+    volume, risk, note = position_volume(target, 284_220, 0.1, 0.1, 100, ceiling)
+    assert volume is None and "allowed" in note
+    volume, _, _ = position_volume(target, 284_220, 0.1, 0.1, 100, ceiling + 8_000)
+    assert volume == 0.1
+    volume, _, _ = position_volume(1_000_000, 10, 0.01, 0.01, 50, ceiling)
     assert volume == 50
 
 

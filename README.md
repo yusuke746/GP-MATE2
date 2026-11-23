@@ -14,7 +14,7 @@ AI が毎日 20 銘柄に 10 営業日先の方向確率を出し、機械が建
 3. **採点** (`gpmate2/scoring/`): 10 営業日たった予測を確定終値でラベル付けし、Brier・確信のある予測の的中率・ATR 単位の平均リターンを全体/塊別/確信度別に集計。`logs/score_report.md`。
 4. **執行** (`gpmate2/exec/`): `rules.py` が純粋なルール(入口・出口・サイズ)、`broker.py` が MT5 の成行発注と約定履歴、`ledger.py` が建玉台帳 `logs/positions.jsonl`、`engine.py` が 1 日 1 回の手順(台帳と MT5 の照合 → 月間 −10% の停止判定 → 時間決済 / 反転決済 → 新規)。
    - 入口: |p−0.5| ≥ 閾値(本番ゲート 0.15。デモ期間は `.env` の `GP2_ENTRY_THRESHOLD` で 0.08)、高インパクト指標の 24 時間前は見送り、50 日線に逆行する建玉は confidence ≥ 0.70 のみ、期待エッジ(|2p−1| × 2 ATR)が保有コストの 3 倍未満は見送り。
-   - 枠: 1 建玉 0.5%(証拠金残高比)、塊 2%、全体 8%。最小ロットのリスクが目標の 1.5 倍を超える銘柄は建てない(現在の 53 万円口座では US500 / US100 / GER40 / UK100 / GOLD / SILVER / XPTUSD が該当)。
+   - 枠(2026-11-24 改定): 1 建玉 2%(有効証拠金比)。最小ロットでも 2% を超える銘柄は塊の枠 4% までなら最小ロットで建てる。塊 4%、全体 10%。月初からの利益(含み益込み)の半分を「含み益予算」として全部の枠に上乗せするので、残高や利益が増えれば大きい銘柄(GER40 / XPTUSD、さらに GOLD / US100 / SILVER)も自動で建てられるようになる。53 万円時点で建てられるのは FX・原油・JP225・US500・UK100。
    - 出口: 災害 SL 3 ATR(発注時に設定)、予測バーから 10 本の確定日足で時間決済、当日予測が反対側 0.05 を超えたら反転決済。
    - 停止: `logs/HALT` ファイルがあれば新規も決済もしない(照合だけ)。月初資産から −10% で新規停止(`logs/exec_state.json` の `paused` を消すと再開)。
    - 日次レポート `logs/exec_report.md`。MT5 側の識別は magic 220011、コメント `GP2 <forecast_id>`。
@@ -23,7 +23,7 @@ AI が毎日 20 銘柄に 10 営業日先の方向確率を出し、機械が建
 
 ```
 .venv\Scripts\python.exe scripts\check_sources.py             # 全データソースの疎通
-.venv\Scripts\python.exe scripts\run_daily.py                 # 日次実行(予測 → 採点 → 発注)。タスクスケジューラ "GP-MATE2 daily" 07:05 JST
+.venv\Scripts\python.exe scripts\run_daily.py                 # 日次実行(予測 → 採点 → 発注)。タスクスケジューラ "GP-MATE2 daily" 08:15 JST(指数 CFD の日次休場 07:00〜08:05 JST の後)
 .venv\Scripts\python.exe scripts\run_daily.py --dry-run       # 発注は order_check まで
 .venv\Scripts\python.exe scripts\run_daily.py --stage forecast # 発注なし
 .venv\Scripts\python.exe scripts\run_daily.py --stage execute  # 最新パックと予測で執行だけ

@@ -1,7 +1,9 @@
 """Pure portfolio rules: who to enter, who to exit, how big. No I/O, fully testable.
 
-Agreed design (2026-11-23): long and short, 0.5% risk per position, 2% per
-correlation cluster, 8% total, disaster stop 3 ATR, 10 trading-day hold or
+Agreed design (2026-11-23, risk sizes revised 2026-11-24): long and short,
+2% risk per position (a minimum-lot position may go up to the 4% cluster cap),
+4% per correlation cluster, 10% total, plus half of the month-to-date profit
+as extra budget ("house money"); disaster stop 3 ATR, 10 trading-day hold or
 exit on probability flip, no new entries within 24h of a high-impact event,
 against the 50-day trend only with confidence >= 0.70, skip when the expected
 edge does not clear 3x the holding cost, pause new entries at -10% on the month.
@@ -20,9 +22,10 @@ from gpmate2.universe import by_symbol
 
 @dataclass(frozen=True)
 class Limits:
-    risk_per_position: float = 0.005
-    risk_per_cluster: float = 0.02
-    risk_total: float = 0.08
+    risk_per_position: float = 0.02  # target risk per position (fraction of equity)
+    risk_per_cluster: float = 0.04  # cap per correlation cluster; also the ceiling for a minimum-lot position
+    risk_total: float = 0.10
+    profit_share: float = 0.5  # share of month-to-date profit added to every cap ("house money")
     entry_threshold: float = 0.15  # |p - 0.5| needed to open
     stop_atr: float = 3.0
     hold_days: int = 10  # completed D1 bars after the forecast bar
@@ -31,7 +34,6 @@ class Limits:
     counter_trend_min_confidence: float = 0.70
     min_edge_multiple: float = 3.0  # expected edge must be >= this x holding cost
     typical_move_atr: float = 2.0  # mean absolute 10-day move used for the edge estimate
-    min_lot_tolerance: float = 1.5  # accept volume_min when its risk is <= this x target
     monthly_pause_dd: float = 0.10
 
 
@@ -137,39 +139,36 @@ def select_candidates(forecasts: list[dict[str, Any]], pack: dict[str, Any], hel
     return out, rejected
 
 
-def apply_quotas(candidates: list[Candidate], open_risk_by_cluster: dict[str, float], limits: Limits) -> tuple[list[Candidate], list[tuple[str, str]]]:
-    """Greedy fill, best signal first, under the cluster and total caps (risk as fractions of equity)."""
-    cluster_risk = dict(open_risk_by_cluster)
-    total = sum(cluster_risk.values())
-    eps = 1e-9
-    accepted: list[Candidate] = []
-    rejected: list[tuple[str, str]] = []
-    for cand in candidates:
-        new_total = total + limits.risk_per_position
-        new_cluster = cluster_risk.get(cand.cluster, 0.0) + limits.risk_per_position
-        if new_total > limits.risk_total + eps:
-            rejected.append((cand.symbol, f"total risk cap {limits.risk_total:.0%}"))
-            continue
-        if new_cluster > limits.risk_per_cluster + eps:
-            rejected.append((cand.symbol, f"cluster {cand.cluster} cap {limits.risk_per_cluster:.0%}"))
-            continue
-        total, cluster_risk[cand.cluster] = new_total, new_cluster
-        accepted.append(cand)
-    return accepted, rejected
+def house_money(equity: float, month_start_equity: float, limits: Limits) -> float:
+    """Extra risk budget in money: a share of the month-to-date gain (unrealized included), never negative."""
+    return limits.profit_share * max(0.0, equity - month_start_equity)
 
 
-def position_volume(risk_money: float, risk_per_lot: float, volume_min: float, volume_step: float, volume_max: float, tolerance: float) -> tuple[float | None, str]:
-    """Lots so that a stop-out loses about ``risk_money``; (None, reason) when the minimum lot is too big."""
+def position_volume(risk_money: float, risk_per_lot: float, volume_min: float, volume_step: float, volume_max: float, max_risk_money: float) -> tuple[float | None, float, str]:
+    """(lots, actual risk money, note): sized to ``risk_money``; the minimum lot is accepted up to ``max_risk_money``."""
     if risk_per_lot <= 0 or volume_step <= 0:
-        return None, "bad risk per lot"
+        return None, 0.0, "bad risk per lot"
     steps = math.floor(risk_money / risk_per_lot / volume_step + 1e-9)
     volume = round(steps * volume_step, 8)
     if volume < volume_min:
-        ratio = volume_min * risk_per_lot / risk_money
-        if ratio <= tolerance:
-            return volume_min, f"min lot = {ratio:.2f}x target risk"
-        return None, f"min lot risks {ratio:.1f}x target"
-    return min(volume, volume_max), ""
+        min_risk = volume_min * risk_per_lot
+        if min_risk <= max_risk_money + 1e-9:
+            return volume_min, min_risk, f"min lot = {min_risk / risk_money:.2f}x target risk"
+        return None, min_risk, f"min lot risks {min_risk / risk_money:.1f}x target ({min_risk:.0f} > allowed {max_risk_money:.0f})"
+    volume = min(volume, volume_max)
+    return volume, volume * risk_per_lot, ""
+
+
+def cap_violation(cluster: str, risk_pct: float, open_risk_by_cluster: dict[str, float], buffer_pct: float, limits: Limits) -> str | None:
+    """Reason the position breaks the cluster or total cap (fractions of equity; caps are raised by the house-money buffer)."""
+    eps = 1e-9
+    total = sum(open_risk_by_cluster.values()) + risk_pct
+    if total > limits.risk_total + buffer_pct + eps:
+        return f"total risk cap {limits.risk_total:.0%} (+{buffer_pct:.2%} buffer): would reach {total:.2%}"
+    in_cluster = open_risk_by_cluster.get(cluster, 0.0) + risk_pct
+    if in_cluster > limits.risk_per_cluster + buffer_pct + eps:
+        return f"cluster {cluster} cap {limits.risk_per_cluster:.0%} (+{buffer_pct:.2%} buffer): would reach {in_cluster:.2%}"
+    return None
 
 
 def exit_reason(position: dict[str, Any], bars_since_entry: int, today_forecast: dict[str, Any] | None, limits: Limits) -> str | None:

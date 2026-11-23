@@ -6,8 +6,10 @@ Order of operations:
 2. Monthly drawdown check; a pause only blocks new entries. A HALT file in the
    log dir blocks everything except reconciliation.
 3. Exits: 10 completed bars since the forecast bar, or a probability flip.
-4. Entries: ranked candidates under the cluster/total caps, sized so a 3 ATR
-   stop loses risk_per_position of equity, sent as market orders with the SL.
+4. Entries: ranked candidates, sized so a 3 ATR stop loses risk_per_position
+   of equity (a minimum lot may risk up to the cluster cap), checked against the
+   cluster/total caps raised by the house-money buffer, sent as market orders
+   with the SL.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import pandas as pd
 
 from gpmate2.exec import broker
 from gpmate2.exec.ledger import Ledger, close_row, load_state, save_state
-from gpmate2.exec.rules import Limits, apply_quotas, exit_reason, position_volume, select_candidates
+from gpmate2.exec.rules import Limits, cap_violation, exit_reason, house_money, position_volume, select_candidates
 from gpmate2.universe import by_symbol
 
 LOGGER = logging.getLogger(__name__)
@@ -116,33 +118,41 @@ class Engine:
         candidates, rejected = select_candidates(today_rows, pack, held, now, self.limits)
         for symbol, reason in rejected:
             self._say(f"skip {symbol}: {reason}")
-        accepted, quota_rejects = apply_quotas(candidates, self.ledger.open_risk_by_cluster(), self.limits)
-        for symbol, reason in quota_rejects:
-            self._say(f"skip {symbol}: {reason}")
+        equity = acct["equity"]
+        month_start = float(self.state.get("month_start_equity", {}).get(now.strftime("%Y-%m"), equity))
+        buffer_money = house_money(equity, month_start, self.limits)
+        buffer_pct = buffer_money / equity if equity else 0.0
+        open_by_cluster = self.ledger.open_risk_by_cluster()
+        self._say(f"budget: target {self.limits.risk_per_position:.0%} = {equity * self.limits.risk_per_position:.0f} {acct['currency']}, min-lot ceiling {self.limits.risk_per_cluster:.0%}, house money {buffer_money:.0f} ({buffer_pct:.2%}), open risk {sum(open_by_cluster.values()):.2%}")
         opened = 0
-        for cand in accepted:
-            risk_money = acct["equity"] * self.limits.risk_per_position
+        for cand in candidates:
+            risk_money = equity * self.limits.risk_per_position
+            max_risk_money = equity * self.limits.risk_per_cluster + buffer_money
             stop_distance = self.limits.stop_atr * cand.atr
             per_lot = broker.risk_per_lot(cand.symbol, cand.side, stop_distance)
             if per_lot is None:
                 self._say(f"skip {cand.symbol}: cannot price the stop")
                 continue
-            spec = pack["instruments"][cand.symbol]
             info = broker.mt5.symbol_info(cand.symbol)
-            volume, note = position_volume(risk_money, per_lot, float(info.volume_min), float(info.volume_step), float(info.volume_max), self.limits.min_lot_tolerance)
+            volume, actual_risk, note = position_volume(risk_money, per_lot, float(info.volume_min), float(info.volume_step), float(info.volume_max), max_risk_money)
             if volume is None:
                 self._say(f"skip {cand.symbol} {cand.side}: {note}")
+                continue
+            risk_pct = actual_risk / equity
+            violation = cap_violation(cand.cluster, risk_pct, open_by_cluster, buffer_pct, self.limits)
+            if violation:
+                self._say(f"skip {cand.symbol} {cand.side} ({risk_pct:.2%}): {violation}")
                 continue
             tick = broker.mt5.symbol_info_tick(cand.symbol)
             entry_ref = float(tick.ask if cand.side == "long" else tick.bid)
             sl = entry_ref - stop_distance if cand.side == "long" else entry_ref + stop_distance
-            actual_risk = volume * per_lot
-            label = f"{cand.symbol} {cand.side} p={cand.p_up:.2f} conf={cand.confidence:.2f} vol={volume} risk={actual_risk:.0f} {acct['currency']} ({actual_risk / acct['equity']:.2%}) sl={sl:.{int(info.digits)}f}"
+            label = f"{cand.symbol} {cand.side} p={cand.p_up:.2f} conf={cand.confidence:.2f} vol={volume} risk={actual_risk:.0f} {acct['currency']} ({risk_pct:.2%}) sl={sl:.{int(info.digits)}f}"
             result = broker.market_order(cand.symbol, cand.side, volume, sl, comment=f"GP2 {cand.forecast_id}", dry_run=self.dry_run)
             if not result["ok"]:
                 tag = " (market closed)" if result.get("retcode") == broker.RETCODE_MARKET_CLOSED else ""
                 self._say(f"entry FAILED {label}: {result.get('retcode')} {result.get('comment')}{tag}")
                 continue
+            open_by_cluster[cand.cluster] = open_by_cluster.get(cand.cluster, 0.0) + risk_pct
             if self.dry_run:
                 self._say(f"[dry] would open {label} margin={result.get('margin')}")
                 continue
@@ -164,7 +174,7 @@ class Engine:
                 "atr": cand.atr,
                 "stop_atr": self.limits.stop_atr,
                 "risk_money": round(actual_risk, 2),
-                "risk_pct": round(actual_risk / acct["equity"], 5),
+                "risk_pct": round(risk_pct, 5),
                 "p_up_10d": cand.p_up,
                 "confidence": cand.confidence,
                 "edge_atr": round(cand.edge_atr, 3),
