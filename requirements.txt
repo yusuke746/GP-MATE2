@@ -1,0 +1,7 @@
+MetaTrader5
+openai>=1.40
+pandas>=2.2
+numpy
+requests
+python-dotenv
+pytest>=8

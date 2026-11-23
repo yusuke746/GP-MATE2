@@ -1,0 +1,21 @@
+[project]
+name = "gpmate2"
+version = "0.1.0"
+description = "AI daily forecasts x mechanical execution x forward scoring (XM MT5)"
+requires-python = ">=3.12"
+dependencies = [
+    "MetaTrader5",
+    "openai>=1.40",
+    "pandas>=2.2",
+    "numpy",
+    "requests",
+    "python-dotenv",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
