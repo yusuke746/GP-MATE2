@@ -35,6 +35,7 @@ class Settings:
     openai_api_key: str
     fred_api_key: str
     model_forecast: str
+    model_shadow: str  # optional second forecaster, scored but never traded
     log_dir: Path
     horizon_days: int = 10
     universe_bars: int = 320  # D1 bars fetched per instrument (200-day SMA + margin)
@@ -51,6 +52,7 @@ def load_settings() -> Settings:
         openai_api_key=_env("OPENAI_API_KEY"),
         fred_api_key=_env("FRED_API_KEY"),
         model_forecast=_env("MODEL_FORECAST", "gpt-5.6-terra"),
+        model_shadow=_env("MODEL_SHADOW"),
         log_dir=log_dir,
     )
 

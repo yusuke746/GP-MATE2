@@ -84,3 +84,14 @@ def test_resolve_and_score(tmp_path) -> None:
     report = format_report(card)
     assert "## By cluster" in report and "c1" in report
     assert json.dumps(card)  # serialisable
+
+
+def test_model_comparison_table():
+    from gpmate2.scoring.score import model_comparison
+
+    resolved = [{"p_up_10d": 0.7, "up_10d": True, "ret_10d_atr": 1.0, "resolved": True, "ok": True, "cluster": "x"}]
+    text = model_comparison({"a (traded)": resolved, "b (shadow)": [{"ok": True, "resolved": False}]})
+    assert "## By model" in text
+    assert "| a (traded) | 1 | 1 | 0.09 |" in text
+    assert "| b (shadow) | 1 | 0 |" in text
+

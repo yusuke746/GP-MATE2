@@ -31,7 +31,7 @@ from gpmate2.exec.rules import load_limits  # noqa: E402
 from gpmate2.forecast.llm import LLM  # noqa: E402
 from gpmate2.forecast.runner import read_jsonl, run_forecasts, write_jsonl  # noqa: E402
 from gpmate2.scoring.resolve import resolve_rows  # noqa: E402
-from gpmate2.scoring.score import format_report, scorecard  # noqa: E402
+from gpmate2.scoring.score import format_report, model_comparison, scorecard  # noqa: E402
 
 LOGGER = logging.getLogger("gpmate2.daily")
 
@@ -63,6 +63,7 @@ def main() -> int:
     settings = SETTINGS
     setup_logging(settings.log_dir)
     forecasts_path = settings.log_dir / "forecasts.jsonl"
+    shadow_path = settings.log_dir / "forecasts_shadow.jsonl"  # second model, scored but never traded
     now = datetime.now(UTC)
     LOGGER.info("run_daily start stage=%s dry_run=%s model=%s", args.stage, args.dry_run, settings.model_forecast)
 
@@ -87,6 +88,9 @@ def main() -> int:
             llm = LLM(settings.openai_api_key, settings.model_forecast)
             summary = run_forecasts(pack, llm, forecasts_path, now)
             LOGGER.info("forecasts %s", summary)
+            if settings.model_shadow:
+                shadow = run_forecasts(pack, LLM(settings.openai_api_key, settings.model_shadow), shadow_path, now)
+                LOGGER.info("shadow forecasts (%s) %s", settings.model_shadow, shadow)
 
         rows = read_jsonl(forecasts_path)
         if args.stage != "execute" and not args.no_resolve:
@@ -95,6 +99,12 @@ def main() -> int:
                 write_jsonl(forecasts_path, rows)
             LOGGER.info("resolved %d forecasts", resolved)
             report = format_report(scorecard(rows))
+            shadow_rows = read_jsonl(shadow_path)
+            if shadow_rows:
+                if resolve_rows(shadow_rows, lambda symbol, start: session.closes_since(symbol, start), now):
+                    write_jsonl(shadow_path, shadow_rows)
+                by_model = {f"{settings.model_forecast} (traded)": rows, f"{settings.model_shadow or 'shadow'} (shadow)": shadow_rows}
+                report += "\n" + model_comparison(by_model)
             (settings.log_dir / "score_report.md").write_text(report, encoding="utf-8")
             print(report)
 

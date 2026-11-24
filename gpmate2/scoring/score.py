@@ -71,3 +71,18 @@ def format_report(card: dict[str, Any]) -> str:
     table("By confidence bucket", card["by_confidence_bucket"])
     lines.append("Brier: lower is better, 0.25 = coin flip. skill = base-rate Brier minus model Brier (positive = model adds information). edge ATR = mean signed 10-day move in ATR units in the direction the model leaned.")
     return "\n".join(lines)
+
+
+def model_comparison(named_rows: dict[str, list[dict[str, Any]]]) -> str:
+    """Markdown table comparing forecasters scored on the same bars (main model vs shadow models)."""
+    cards = {name: scorecard(rows) for name, rows in named_rows.items()}
+    lines = ["## By model", "", "| model | rows | resolved | Brier | base | skill | hit(conf) | n conf | edge ATR (conf) | edge ATR (all) |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for name, card in cards.items():
+        s = card["overall"]
+        if s.get("n", 0) == 0:
+            lines.append(f"| {name} | {card['total_rows']} | 0 | | | | | | | |")
+        else:
+            lines.append(f"| {name} | {card['total_rows']} | {s['n']} | {s['brier']} | {s['brier_base_rate']} | {s['skill_vs_base']:+} | {s['hit_rate_confident']} | {s['n_confident']} | {s['edge_atr_confident']} | {s['edge_atr_all']} |")
+    lines.append("")
+    return "\n".join(lines)
+
