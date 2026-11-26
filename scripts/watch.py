@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import time
 from datetime import UTC, datetime
@@ -21,6 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+from dotenv import load_dotenv  # noqa: E402
 
 from gpmate2.config import SETTINGS  # noqa: E402
 from gpmate2.data.mt5 import MT5Session  # noqa: E402
@@ -68,6 +71,12 @@ def main() -> int:
 
     def poll() -> None:
         try:
+            if not tg.enabled:  # token added to .env after start: pick it up without a restart
+                load_dotenv(ROOT / ".env", override=True)
+                tg.token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+                tg.chat_id = tg.chat_id or os.getenv("TELEGRAM_CHAT_ID", "").strip()
+                if tg.enabled:
+                    LOGGER.info("telegram token loaded")
             watcher.poll_telegram(datetime.now(UTC))
         except Exception as exc:
             LOGGER.exception("telegram poll failed: %s", exc)

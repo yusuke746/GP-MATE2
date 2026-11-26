@@ -5,6 +5,7 @@ rem Check that only one instance runs: tasklist /FI "WINDOWTITLE eq GP-MATE2 wat
 cd /d "%~dp0.."
 if not exist logs mkdir logs
 title GP-MATE2 watch
+set PYTHONIOENCODING=utf-8
 :loop
 echo ==== %date% %time% watch start >> logs\watch_task.log
 ".venv\Scripts\python.exe" scripts\watch.py >> logs\watch_task.log 2>&1
