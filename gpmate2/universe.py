@@ -37,6 +37,7 @@ class Instrument:
     news_terms: tuple[str, ...]  # whole-word terms that make a headline relevant
     cot: tuple[CotLeg, ...] = field(default_factory=tuple)
     futures_prefix: str = ""  # MT5 futures symbol prefix for term structure (oil, VIX)
+    cluster_sign: int = 1  # +1: long the symbol = long the cluster's factor; -1: long = short it (EURUSD long = USD short)
 
 
 _FX = {
@@ -79,10 +80,10 @@ UNIVERSE: tuple[Instrument, ...] = (
     Instrument("OILCash#", "oil", "energy", ("USD",), ("wti", "oil", "crude", "opec", "eia", "inventories"),
                 cot=(CotLeg("WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE", COT_COMMODITY),), futures_prefix="OIL-"),
     # --- Dollar bloc -----------------------------------------------------
-    Instrument("EURUSD#", "dollar", "fx", ("EUR", "USD"), ("euro", "eur/usd", "eurusd", "ecb", "lagarde", "eurozone"), cot=(_leg("EUR", 1),)),
-    Instrument("GBPUSD#", "dollar", "fx", ("GBP", "USD"), ("pound", "sterling", "gbp/usd", "gbpusd", "bank of england", "boe", "gilts"), cot=(_leg("GBP", 1),)),
-    Instrument("AUDUSD#", "dollar", "fx", ("AUD", "USD"), ("aussie", "aud/usd", "audusd", "rba", "australian dollar", "iron ore"), cot=(_leg("AUD", 1),)),
-    Instrument("NZDUSD#", "dollar", "fx", ("NZD", "USD"), ("kiwi", "nzd/usd", "nzdusd", "rbnz", "new zealand dollar"), cot=(_leg("NZD", 1),)),
+    Instrument("EURUSD#", "dollar", "fx", ("EUR", "USD"), ("euro", "eur/usd", "eurusd", "ecb", "lagarde", "eurozone"), cot=(_leg("EUR", 1),), cluster_sign=-1),
+    Instrument("GBPUSD#", "dollar", "fx", ("GBP", "USD"), ("pound", "sterling", "gbp/usd", "gbpusd", "bank of england", "boe", "gilts"), cot=(_leg("GBP", 1),), cluster_sign=-1),
+    Instrument("AUDUSD#", "dollar", "fx", ("AUD", "USD"), ("aussie", "aud/usd", "audusd", "rba", "australian dollar", "iron ore"), cot=(_leg("AUD", 1),), cluster_sign=-1),
+    Instrument("NZDUSD#", "dollar", "fx", ("NZD", "USD"), ("kiwi", "nzd/usd", "nzdusd", "rbnz", "new zealand dollar"), cot=(_leg("NZD", 1),), cluster_sign=-1),
     Instrument("USDCAD#", "dollar", "fx", ("CAD", "USD"), ("loonie", "usd/cad", "usdcad", "bank of canada", "boc", "canadian dollar"), cot=(_leg("CAD", -1),)),
     Instrument("USDCHF#", "dollar", "fx", ("CHF", "USD"), ("franc", "usd/chf", "usdchf", "snb", "swiss"), cot=(_leg("CHF", -1),)),
     # --- Yen bloc -----------------------------------------------------------

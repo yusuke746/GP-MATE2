@@ -34,6 +34,10 @@ class Ledger:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         write_jsonl(self.path, self.rows)
 
+    def open_exposure(self) -> list[dict[str, Any]]:
+        """symbol / cluster / side / risk_pct of every open position (input for the cap rules)."""
+        return [{"symbol": r["symbol"], "cluster": r["cluster"], "side": r["side"], "risk_pct": float(r.get("risk_pct", 0.0))} for r in self.open_rows()]
+
     def open_risk_by_cluster(self) -> dict[str, float]:
         out: dict[str, float] = {}
         for row in self.open_rows():

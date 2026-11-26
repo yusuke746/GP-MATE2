@@ -7,6 +7,12 @@ as extra budget ("house money"); disaster stop 3 ATR, 10 trading-day hold or
 exit on probability flip, no new entries within 24h of a high-impact event,
 against the 50-day trend only with confidence >= 0.70, skip when the expected
 edge does not clear 3x the holding cost, pause new entries at -10% on the month.
+
+Concentration rules added 2026-11-26 after the first book turned out to be two
+3.7% bets (three USD-long pairs, two equity shorts): positions betting the same
+way on a cluster's factor (USD for the dollar cluster, so AUDUSD short and
+USDCAD long are the same bet) may not exceed 2.5% together, and the US and
+JP/EU equity clusters share a 5% "equity" group cap.
 """
 
 from __future__ import annotations
@@ -25,6 +31,8 @@ class Limits:
     risk_per_position: float = 0.02  # target risk per position (fraction of equity)
     risk_per_cluster: float = 0.04  # cap per correlation cluster; also the ceiling for a minimum-lot position
     risk_total: float = 0.10
+    risk_same_direction: float = 0.025  # positions on the same side of a cluster's factor are one bet
+    risk_per_group: float = 0.05  # cap for a group of correlated clusters (CLUSTER_GROUPS)
     profit_share: float = 0.5  # share of month-to-date profit added to every cap ("house money")
     entry_threshold: float = 0.15  # |p - 0.5| needed to open
     stop_atr: float = 3.0
@@ -35,6 +43,25 @@ class Limits:
     min_edge_multiple: float = 3.0  # expected edge must be >= this x holding cost
     typical_move_atr: float = 2.0  # mean absolute 10-day move used for the edge estimate
     monthly_pause_dd: float = 0.10
+
+
+# Clusters whose 10-day returns correlate ~0.6 with each other share one cap.
+CLUSTER_GROUPS: dict[str, tuple[str, ...]] = {"equity": ("us_equity", "jp_eu_equity")}
+
+
+def group_of(cluster: str) -> str | None:
+    for name, members in CLUSTER_GROUPS.items():
+        if cluster in members:
+            return name
+    return None
+
+
+def bet_direction(symbol: str, side: str) -> str:
+    """'long'/'short' on the cluster's factor: AUDUSD short and USDCAD long are both 'long' (USD)."""
+    inst = by_symbol(symbol)
+    sign = inst.cluster_sign if inst else 1
+    flip = sign < 0
+    return ("short" if side == "long" else "long") if flip else side
 
 
 def load_limits() -> Limits:
@@ -159,15 +186,32 @@ def position_volume(risk_money: float, risk_per_lot: float, volume_min: float, v
     return volume, volume * risk_per_lot, ""
 
 
-def cap_violation(cluster: str, risk_pct: float, open_risk_by_cluster: dict[str, float], buffer_pct: float, limits: Limits) -> str | None:
-    """Reason the position breaks the cluster or total cap (fractions of equity; caps are raised by the house-money buffer)."""
+def cap_violation(cluster: str, symbol: str, side: str, risk_pct: float, open_exposure: list[dict[str, Any]], buffer_pct: float, limits: Limits) -> str | None:
+    """Reason the position breaks a cap, or None.
+
+    open_exposure: one dict per open position with symbol, cluster, side, risk_pct
+    (fractions of equity). Caps, each raised by the house-money buffer: total,
+    cluster, same bet direction inside the cluster (skipped when this is the
+    first position betting that way, so a minimum-lot position is governed by
+    its own ceiling), and the cluster group.
+    """
     eps = 1e-9
-    total = sum(open_risk_by_cluster.values()) + risk_pct
+    total = sum(float(p["risk_pct"]) for p in open_exposure) + risk_pct
     if total > limits.risk_total + buffer_pct + eps:
         return f"total risk cap {limits.risk_total:.0%} (+{buffer_pct:.2%} buffer): would reach {total:.2%}"
-    in_cluster = open_risk_by_cluster.get(cluster, 0.0) + risk_pct
+    in_cluster = sum(float(p["risk_pct"]) for p in open_exposure if p["cluster"] == cluster) + risk_pct
     if in_cluster > limits.risk_per_cluster + buffer_pct + eps:
         return f"cluster {cluster} cap {limits.risk_per_cluster:.0%} (+{buffer_pct:.2%} buffer): would reach {in_cluster:.2%}"
+    bet = bet_direction(symbol, side)
+    same_bet = sum(float(p["risk_pct"]) for p in open_exposure if p["cluster"] == cluster and bet_direction(p["symbol"], p["side"]) == bet)
+    if same_bet > eps and same_bet + risk_pct > limits.risk_same_direction + buffer_pct + eps:
+        return f"same-direction cap {limits.risk_same_direction:.1%} in {cluster} (+{buffer_pct:.2%} buffer): already {same_bet:.2%} {bet} the factor, would reach {same_bet + risk_pct:.2%}"
+    group = group_of(cluster)
+    if group:
+        members = CLUSTER_GROUPS[group]
+        in_group = sum(float(p["risk_pct"]) for p in open_exposure if p["cluster"] in members) + risk_pct
+        if in_group > limits.risk_per_group + buffer_pct + eps:
+            return f"group {group} cap {limits.risk_per_group:.0%} (+{buffer_pct:.2%} buffer): would reach {in_group:.2%}"
     return None
 
 

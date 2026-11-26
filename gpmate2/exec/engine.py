@@ -8,8 +8,8 @@ Order of operations:
 3. Exits: 10 completed bars since the forecast bar, or a probability flip.
 4. Entries: ranked candidates, sized so a 3 ATR stop loses risk_per_position
    of equity (a minimum lot may risk up to the cluster cap), checked against the
-   cluster/total caps raised by the house-money buffer, sent as market orders
-   with the SL.
+   total / cluster / same-direction / group caps raised by the house-money
+   buffer, sent as market orders with the SL.
 """
 
 from __future__ import annotations
@@ -101,8 +101,10 @@ class Engine:
                 continue
             result = broker.close_position(row, comment=f"GP2 exit {reason}", dry_run=self.dry_run)
             if not result["ok"]:
-                self._say(f"exit {row['symbol']} {reason} FAILED: {result['retcode']} {result['comment']}")
+                row["exit_pending"] = reason  # the watcher retries once the market reopens
+                self._say(f"exit {row['symbol']} {reason} FAILED: {result['retcode']} {result['comment']} (retry by watcher)")
                 continue
+            row.pop("exit_pending", None)
             if self.dry_run:
                 self._say(f"[dry] would close {row['symbol']} {row['side']} ({reason}, bars={bars_since})")
                 continue
@@ -122,8 +124,8 @@ class Engine:
         month_start = float(self.state.get("month_start_equity", {}).get(now.strftime("%Y-%m"), equity))
         buffer_money = house_money(equity, month_start, self.limits)
         buffer_pct = buffer_money / equity if equity else 0.0
-        open_by_cluster = self.ledger.open_risk_by_cluster()
-        self._say(f"budget: target {self.limits.risk_per_position:.0%} = {equity * self.limits.risk_per_position:.0f} {acct['currency']}, min-lot ceiling {self.limits.risk_per_cluster:.0%}, house money {buffer_money:.0f} ({buffer_pct:.2%}), open risk {sum(open_by_cluster.values()):.2%}")
+        exposure = self.ledger.open_exposure()
+        self._say(f"budget: target {self.limits.risk_per_position:.0%} = {equity * self.limits.risk_per_position:.0f} {acct['currency']}, min-lot ceiling {self.limits.risk_per_cluster:.0%}, same-direction {self.limits.risk_same_direction:.1%}, house money {buffer_money:.0f} ({buffer_pct:.2%}), open risk {sum(p['risk_pct'] for p in exposure):.2%}")
         opened = 0
         for cand in candidates:
             risk_money = equity * self.limits.risk_per_position
@@ -139,7 +141,7 @@ class Engine:
                 self._say(f"skip {cand.symbol} {cand.side}: {note}")
                 continue
             risk_pct = actual_risk / equity
-            violation = cap_violation(cand.cluster, risk_pct, open_by_cluster, buffer_pct, self.limits)
+            violation = cap_violation(cand.cluster, cand.symbol, cand.side, risk_pct, exposure, buffer_pct, self.limits)
             if violation:
                 self._say(f"skip {cand.symbol} {cand.side} ({risk_pct:.2%}): {violation}")
                 continue
@@ -152,7 +154,7 @@ class Engine:
                 tag = " (market closed)" if result.get("retcode") == broker.RETCODE_MARKET_CLOSED else ""
                 self._say(f"entry FAILED {label}: {result.get('retcode')} {result.get('comment')}{tag}")
                 continue
-            open_by_cluster[cand.cluster] = open_by_cluster.get(cand.cluster, 0.0) + risk_pct
+            exposure.append({"symbol": cand.symbol, "cluster": cand.cluster, "side": cand.side, "risk_pct": risk_pct})
             if self.dry_run:
                 self._say(f"[dry] would open {label} margin={result.get('margin')}")
                 continue

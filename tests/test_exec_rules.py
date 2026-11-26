@@ -59,17 +59,43 @@ def test_select_guardrails(fake_pack):
     assert not cands and "edge" in dict(rejected)["EURUSD#"]
 
 
+def _pos(symbol, cluster, side, risk):
+    return {"symbol": symbol, "cluster": cluster, "side": side, "risk_pct": risk}
+
+
+def test_bet_direction_uses_cluster_sign():
+    from gpmate2.exec.rules import bet_direction
+
+    assert bet_direction("AUDUSD#", "short") == "long"  # short AUD/USD = long USD
+    assert bet_direction("USDCAD#", "long") == "long"
+    assert bet_direction("EURUSD#", "long") == "short"
+    assert bet_direction("US500Cash#", "short") == "short"
+    assert bet_direction("USDJPY#", "long") == "long"
+
+
 def test_caps_with_house_money():
     limits = Limits()
-    # 2% each: the dollar cluster takes two, the third breaks the 4% cluster cap
-    assert cap_violation("dollar", 0.02, {}, 0.0, limits) is None
-    assert cap_violation("dollar", 0.02, {"dollar": 0.02}, 0.0, limits) is None
-    assert "cluster dollar cap" in cap_violation("dollar", 0.02, {"dollar": 0.04}, 0.0, limits)
+    # the 2026-11-26 book: AUDUSD short 0.56% then USDCAD long 1.73% (both USD long) pass, GBPUSD short 1.5% is blocked
+    book = [_pos("AUDUSD#", "dollar", "short", 0.0056)]
+    assert cap_violation("dollar", "USDCAD#", "long", 0.0173, book, 0.0, limits) is None
+    book.append(_pos("USDCAD#", "dollar", "long", 0.0173))
+    assert "same-direction cap" in cap_violation("dollar", "GBPUSD#", "short", 0.015, book, 0.0, limits)
+    # the opposite bet (USD short via EURUSD long) is still allowed up to the 4% cluster cap
+    assert cap_violation("dollar", "EURUSD#", "long", 0.015, book, 0.0, limits) is None
+    assert "cluster dollar cap" in cap_violation("dollar", "EURUSD#", "long", 0.02, book, 0.0, limits)
+    # first position betting a way is never blocked by the same-direction cap (minimum-lot positions rely on this)
+    assert cap_violation("jp_eu_equity", "UK100Cash#", "long", 0.035, [_pos("JP225Cash#", "jp_eu_equity", "short", 0.004)], 0.0, limits) is None
+    # equity group: US500 short 1.68% + JP225 short 1.95% (different clusters) ok; a 2% US100 short breaks the 5% group cap
+    eq = [_pos("US500Cash#", "us_equity", "short", 0.0168), _pos("JP225Cash#", "jp_eu_equity", "short", 0.0195)]
+    assert "same-direction cap" in cap_violation("us_equity", "US100Cash#", "short", 0.02, eq, 0.0, limits)
+    assert "group equity cap" in cap_violation("us_equity", "US100Cash#", "long", 0.02, eq, 0.0, limits)
+    assert cap_violation("us_equity", "US100Cash#", "long", 0.01, eq, 0.0, limits) is None
     # total cap 10%
-    assert "total risk cap" in cap_violation("yen", 0.02, {"dollar": 0.04, "oil": 0.03, "precious": 0.02}, 0.0, limits)
-    # house money raises both caps
-    assert cap_violation("dollar", 0.02, {"dollar": 0.04}, 0.02, limits) is None
-    assert cap_violation("yen", 0.02, {"dollar": 0.04, "oil": 0.03, "precious": 0.02}, 0.01, limits) is None
+    big = [_pos("EURUSD#", "dollar", "short", 0.04), _pos("BRENTCash#", "oil", "short", 0.03), _pos("GOLD#", "precious", "long", 0.02)]
+    assert "total risk cap" in cap_violation("yen", "USDJPY#", "long", 0.02, big, 0.0, limits)
+    # house money raises every cap
+    assert cap_violation("dollar", "GBPUSD#", "short", 0.015, book, 0.013, limits) is None
+    assert cap_violation("yen", "USDJPY#", "long", 0.02, big, 0.01, limits) is None
     assert house_money(550_000, 534_923, limits) == 0.5 * (550_000 - 534_923)
     assert house_money(500_000, 534_923, limits) == 0.0
 
