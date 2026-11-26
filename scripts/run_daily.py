@@ -66,7 +66,15 @@ def main() -> int:
     shadow_path = settings.log_dir / "forecasts_shadow.jsonl"  # second model, scored but never traded
     now = datetime.now(UTC)
     LOGGER.info("run_daily start stage=%s dry_run=%s model=%s", args.stage, args.dry_run, settings.model_forecast)
+    lock = settings.log_dir / "daily.lock"  # the intraday watcher skips its checks while this exists
+    lock.write_text(now.isoformat(), encoding="utf-8")
+    try:
+        return _run(args, parser, settings, forecasts_path, shadow_path, now)
+    finally:
+        lock.unlink(missing_ok=True)
 
+
+def _run(args, parser, settings, forecasts_path, shadow_path, now) -> int:
     with MT5Session(settings) as session:
         if args.no_pack or args.stage == "execute":
             path = args.pack or latest_pack(settings.log_dir)

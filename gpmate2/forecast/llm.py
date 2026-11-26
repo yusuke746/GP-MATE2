@@ -51,17 +51,25 @@ class LLM:
             except Exception as exc:  # pragma: no cover
                 LOGGER.warning("OpenAI client unavailable: %s", exc)
 
-    def json_call(self, system_prompt: str, user_payload: dict[str, Any], retries: int = 1) -> LLMResult:
+    def json_call(self, system_prompt: str, user_payload: dict[str, Any], retries: int = 1, tools: list[dict[str, Any]] | None = None) -> LLMResult:
+        """One Responses API call returning a JSON object. With ``tools`` (e.g. web_search) the
+        strict JSON output format is not requested; the prompt must ask for JSON and the
+        answer is extracted from the text."""
         if self._client is None:
             return LLMResult(False, None, self.model, error="OpenAI client unavailable")
         user_text = json.dumps(user_payload, ensure_ascii=False, default=str)
         last_error = ""
         for attempt in range(retries + 1):
             try:
+                kwargs: dict[str, Any] = {}
+                if tools:
+                    kwargs["tools"] = tools
+                else:
+                    kwargs["text"] = {"format": {"type": "json_object"}}
                 response = self._client.responses.create(
                     model=self.model,
                     input=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_text}],
-                    text={"format": {"type": "json_object"}},
+                    **kwargs,
                 )
             except Exception as exc:
                 last_error = f"api error: {exc}"

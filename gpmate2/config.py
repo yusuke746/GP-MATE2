@@ -36,6 +36,9 @@ class Settings:
     fred_api_key: str
     model_forecast: str
     model_shadow: str  # optional second forecaster, scored but never traded
+    model_watch: str  # model for intraday re-checks (web search); empty = model_forecast
+    telegram_token: str
+    telegram_chat_id: str
     log_dir: Path
     horizon_days: int = 10
     universe_bars: int = 320  # D1 bars fetched per instrument (200-day SMA + margin)
@@ -53,6 +56,9 @@ def load_settings() -> Settings:
         fred_api_key=_env("FRED_API_KEY"),
         model_forecast=_env("MODEL_FORECAST", "gpt-5.6-terra"),
         model_shadow=_env("MODEL_SHADOW"),
+        model_watch=_env("MODEL_WATCH"),
+        telegram_token=_env("TELEGRAM_BOT_TOKEN"),
+        telegram_chat_id=_env("TELEGRAM_CHAT_ID"),
         log_dir=log_dir,
     )
 

@@ -15,10 +15,11 @@ AI が毎日 20 銘柄に 10 営業日先の方向確率を出し、機械が建
    - **影のモデル**: `.env` の `MODEL_SHADOW`(2026-11-25 から gpt-6.2-sol)に同じパックで予測させ、`logs/forecasts_shadow.jsonl` に保存して採点表の「By model」で本番モデルと比較する。発注には使わない。20 営業日ぶん採点がそろったら良いほうを本番にする。
 4. **執行** (`gpmate2/exec/`): `rules.py` が純粋なルール(入口・出口・サイズ)、`broker.py` が MT5 の成行発注と約定履歴、`ledger.py` が建玉台帳 `logs/positions.jsonl`、`engine.py` が 1 日 1 回の手順(台帳と MT5 の照合 → 月間 −10% の停止判定 → 時間決済 / 反転決済 → 新規)。
    - 入口: |p−0.5| ≥ 閾値(本番ゲート 0.15。デモ期間は `.env` の `GP2_ENTRY_THRESHOLD` で 0.08)、高インパクト指標の 24 時間前は見送り、50 日線に逆行する建玉は confidence ≥ 0.70 のみ、期待エッジ(|2p−1| × 2 ATR)が保有コストの 3 倍未満は見送り。
-   - 枠(2026-11-24 改定): 1 建玉 2%(有効証拠金比)。最小ロットでも 2% を超える銘柄は塊の枠 4% までなら最小ロットで建てる。塊 4%、全体 10%。月初からの利益(含み益込み)の半分を「含み益予算」として全部の枠に上乗せするので、残高や利益が増えれば大きい銘柄(GER40 / XPTUSD、さらに GOLD / US100 / SILVER)も自動で建てられるようになる。53 万円時点で建てられるのは FX・原油・JP225・US500・UK100。
+   - 枠(2026-11-24 改定、11-26 集中規制追加): 1 建玉 2%(有効証拠金比)。最小ロットでも 2% を超える銘柄は塊の枠 4% までなら最小ロットで建てる。塊 4%、全体 10%。塊の中で同じ向きの賭け(ドル塊なら「ドル買い」。AUDUSD 売りと USDCAD 買いは同じ賭け、`universe.py` の `cluster_sign`)は合計 2.5% まで。米株と日欧株は「株」グループとして合計 5% まで。月初からの利益(含み益込み)の半分を「含み益予算」として全部の枠に上乗せするので、残高や利益が増えれば大きい銘柄(GER40 / XPTUSD、さらに GOLD / US100 / SILVER)も自動で建てられるようになる。53 万円時点で建てられるのは FX・原油・JP225・US500・UK100。
    - 出口: 災害 SL 3 ATR(発注時に設定)、予測バーから 10 本の確定日足で時間決済、当日予測が反対側 0.05 を超えたら反転決済。
    - 停止: `logs/HALT` ファイルがあれば新規も決済もしない(照合だけ)。月初資産から −10% で新規停止(`logs/exec_state.json` の `paused` を消すと再開)。
    - 日次レポート `logs/exec_report.md`。MT5 側の識別は magic 220011、コメント `GP2 <forecast_id>`。
+5. **日中監視** (`gpmate2/exec/watcher.py`、`scripts/watch.py`、常駐): 15 分ごとに MT5 を見て、SL 到達などの決済の報告、日次で送れなかった決済(市場閉鎖)の再試行、SL 欠落・建値から 2 ATR 逆行・証拠金維持率 300% 未満・月初比 −7% の警告を Telegram に送る。2 ATR 逆行か高インパクト指標の直後だけ LLM(`MODEL_WATCH`、ウェブ検索つき)に「予測の無効化条件に当たったか」を再判定させ、「決済」なら Telegram のボタンで承認を求める(90 分で失効、承認なしでは何もしない)。判定は全部 `logs/proposals.jsonl` に価格つきで残し、後で「決済していたら」を採点する。新規建ては行わない。Telegram コマンド: /status /report /halt /resume。
 
 ## 使い方
 
@@ -28,6 +29,7 @@ AI が毎日 20 銘柄に 10 営業日先の方向確率を出し、機械が建
 .venv\Scripts\python.exe scripts\run_daily.py --dry-run       # 発注は order_check まで
 .venv\Scripts\python.exe scripts\run_daily.py --stage forecast # 発注なし
 .venv\Scripts\python.exe scripts\run_daily.py --stage execute  # 最新パックと予測で執行だけ
+.venv\Scripts\python.exe scripts\watch.py                    # 日中監視の常駐(タスク "GP-MATE2 watch" をログオン時に起動)。--once で 1 回だけ、--dry-run、--no-llm
 .venv\Scripts\python.exe -m pytest                            # テスト(ネットワーク・MT5 不要)
 ```
 
